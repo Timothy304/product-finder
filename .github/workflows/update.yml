@@ -1,0 +1,48 @@
+name: Update products and publish
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: site
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Fetch products from CJ
+        id: sync
+        if: github.event_name != 'push'
+        continue-on-error: true
+        env:
+          CJ_API_KEY: ${{ secrets.CJ_API_KEY }}
+        run: node sync.mjs
+      - name: Save the new data
+        if: steps.sync.outcome == 'success'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add site/data/products.json
+          git diff --cached --quiet || (git commit -m "Update products" && git push)
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+      - name: Report a failed fetch
+        if: steps.sync.outcome == 'failure'
+        run: echo "::error::Products were not updated. The site still shows the last good data." && exit 1
